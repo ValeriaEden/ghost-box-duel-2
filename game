@@ -1,0 +1,274 @@
+index.html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ghost Box Duel 👻</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding:20px;
+ font-family:Arial,sans-serif;
+ background:linear-gradient(145deg,#15152f,#292052);
+ color:white;text-align:center;
+}
+h1{font-size:clamp(28px,6vw,44px);margin:12px}
+.subtitle{color:#d4d0f4}
+.panel{
+ max-width:570px;margin:15px auto;
+ background:#ffffff12;border:1px solid #ffffff30;
+ border-radius:18px;padding:16px;
+}
+.scores{display:flex;justify-content:space-around;gap:10px}
+.score{font-size:19px;font-weight:bold}
+.ghost{font-size:65px;animation:float 2s infinite ease-in-out}
+@keyframes float{50%{transform:translateY(-9px)}}
+#status{font-size:18px;min-height:28px;margin:12px}
+.colors{display:flex;justify-content:center;gap:25px;flex-wrap:wrap}
+.colors label{font-size:14px}
+input[type=color]{display:block;margin:6px auto;width:48px;height:36px;border:0;background:none}
+#board{
+ display:grid;
+ grid-template-columns:repeat(7,1fr);
+ grid-template-rows:repeat(7,1fr);
+ width:min(88vw,440px);
+ aspect-ratio:1;
+ margin:18px auto;
+ background:#ffffff0b;
+ border-radius:12px;padding:8px;
+ gap:2px;
+}
+.cell{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
+.dot{width:13px;height:13px;background:#fff;border-radius:50%;z-index:2}
+.edge{
+ border:0;background:#ffffff22;border-radius:5px;
+ cursor:pointer;touch-action:manipulation;
+}
+.edge.h{height:9px;width:100%}
+.edge.v{width:9px;height:100%}
+.edge:hover:not(:disabled){background:#fff9}
+.edge:disabled{cursor:default}
+.edge.p1{background:var(--p1)}
+.edge.p2{background:var(--p2)}
+.box{border-radius:5px;background:#ffffff08}
+.box.p1{background:color-mix(in srgb,var(--p1) 35%,transparent)}
+.box.p2{background:color-mix(in srgb,var(--p2) 35%,transparent)}
+button.action{
+ padding:12px 20px;margin:5px;border:0;border-radius:10px;
+ font-weight:bold;font-size:15px;cursor:pointer;
+ background:#eee8ff;color:#272044;
+}
+button.action:hover{filter:brightness(1.12)}
+button:focus-visible{outline:3px solid white;outline-offset:3px}
+.small{font-size:12px;color:#c9c5e4}
+</style>
+</head>
+<body>
+<h1>👻 Ghost Box Duel</h1>
+<div class="subtitle">A little strategy. A little mischief. A lot of fun!</div>
+
+<div class="panel">
+ <div class="scores">
+  <div class="score">🟢 You: <span id="youScore">0</span></div>
+  <div class="score">👻 Ghost: <span id="ghostScore">0</span></div>
+ </div>
+ <div id="status">Your turn! Pick a line.</div>
+ <div class="colors">
+  <label>Your color<input id="youColor" type="color" value="#35d7a0"></label>
+  <label>Ghost color<input id="ghostColor" type="color" value="#b58cff"></label>
+ </div>
+</div>
+
+<div class="panel">
+ <div class="ghost">👻</div>
+ <div id="board" aria-label="Dots and boxes game board"></div>
+ <button class="action" id="undo">↶ Undo</button>
+ <button class="action" id="newGame">✨ New Game</button>
+ <p class="small">Complete a box to score a point and take another turn!</p>
+</div>
+
+<script>
+const N=3;
+const board=document.getElementById("board");
+const statusText=document.getElementById("status");
+let edges={}, boxes={}, turn=1, scores=[0,0], history=[];
+let thinking=false, gameOver=false, difficulty="";
+
+function edgeKey(type,r,c){return type+"-"+r+"-"+c}
+function boxKey(r,c){return r+"-"+c}
+
+function boxEdges(r,c){
+ return [
+  edgeKey("h",r,c),edgeKey("h",r+1,c),
+  edgeKey("v",r,c),edgeKey("v",r,c+1)
+ ];
+}
+function boxCount(r,c){
+ return boxEdges(r,c).filter(k=>edges[k]).length;
+}
+function completedBoxes(){
+ let count=0;
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++)
+  if(boxCount(r,c)===4)count++;
+ return count;
+}
+function snapshot(){
+ return {
+  edges:{...edges},boxes:{...boxes},
+  turn,scores:[...scores],gameOver
+ };
+}
+function restore(s){
+ edges={...s.edges};boxes={...s.boxes};
+ turn=s.turn;scores=[...s.scores];gameOver=s.gameOver;
+ thinking=false;render();
+ statusText.textContent=gameOver?"Game over!":turn===1?"Your turn! Pick a line.":"Ghost's turn...";
+}
+function saveHistory(){history.push(snapshot())}
+
+function makeBoard(){
+ board.innerHTML="";
+ for(let r=0;r<7;r++){
+  for(let c=0;c<7;c++){
+   const el=document.createElement("div");
+   el.className="cell";
+   if(r%2===0&&c%2===0){
+    el.classList.add("dot");
+   }else if(r%2===1&&c%2===1){
+    el.classList.add("box");
+    el.id="box-"+boxKey((r-1)/2,(c-1)/2);
+   }else{
+    const type=r%2===0?"h":"v";
+    const rr=Math.floor(r/2),cc=Math.floor(c/2);
+    const key=edgeKey(type,rr,cc);
+    el.classList.add("edge",type);
+    el.dataset.key=key;
+    el.setAttribute("aria-label","Draw line");
+    el.addEventListener("click",()=>playMove(key));
+   }
+   board.appendChild(el);
+  }
+ }
+}
+function render(){
+ document.documentElement.style.setProperty("--p1",document.getElementById("youColor").value);
+ document.documentElement.style.setProperty("--p2",document.getElementById("ghostColor").value);
+ board.querySelectorAll(".edge").forEach(el=>{
+  const owner=edges[el.dataset.key];
+  el.classList.toggle("p1",owner===1);
+  el.classList.toggle("p2",owner===2);
+  el.disabled=!!owner||thinking||gameOver||turn!==1;
+ });
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+  const el=document.getElementById("box-"+boxKey(r,c));
+  el.classList.toggle("p1",boxes[boxKey(r,c)]===1);
+  el.classList.toggle("p2",boxes[boxKey(r,c)]===2);
+ }
+ document.getElementById("youScore").textContent=scores[0];
+ document.getElementById("ghostScore").textContent=scores[1];
+}
+function boxesCompletedBy(key){
+ let result=[];
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+  if(boxEdges(r,c).includes(key)&&boxCount(r,c)===4&&!boxes[boxKey(r,c)])
+   result.push(boxKey(r,c));
+ }
+ return result;
+}
+function playMove(key){
+ if(edges[key]||thinking||gameOver||turn!==1)return;
+ saveHistory();
+ applyMove(key,1);
+ if(!gameOver&&turn===2){
+  thinking=true;render();
+  statusText.textContent="The ghost is thinking... 👻";
+  setTimeout(ghostMove,550);
+ }
+}
+function applyMove(key,player){
+ edges[key]=player;
+ const won=boxesCompletedBy(key);
+ won.forEach(b=>boxes[b]=player);
+ scores[player-1]+=won.length;
+ if(completedBoxes()===N*N){
+  gameOver=true;
+  statusText.textContent=scores[0]>scores[1]?"🎉 You win! Great game!":scores[1]>scores[0]?"👻 The ghost wins this round!":"It's a tie! What a duel!";
+ }else if(won.length){
+  turn=player;
+  statusText.textContent=player===1?"You completed a box! Take another turn!":"Ghost completed a box! Ghost goes again!";
+ }else{
+  turn=player===1?2:1;
+  statusText.textContent=turn===1?"Your turn!":"Ghost's turn...";
+ }
+ render();
+}
+function allAvailable(){
+ return Object.keys(edges).filter(k=>!edges[k]);
+}
+function boxesTouched(key){
+ let result=[];
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++)
+  if(boxEdges(r,c).includes(key))result.push([r,c]);
+ return result;
+}
+function danger(key){
+ return boxesTouched(key).some(([r,c])=>boxCount(r,c)===2);
+}
+function ghostMove(){
+ if(gameOver)return;
+ const moves=allAvailable();
+ if(!moves.length)return;
+ const instant=moves.filter(k=>boxesTouched(k).some(([r,c])=>boxCount(r,c)===3));
+ let chosen;
+ if(instant.length){
+  chosen=instant[Math.floor(Math.random()*instant.length)];
+ }else{
+  const safe=moves.filter(k=>!danger(k));
+  const pool=safe.length?safe:moves;
+  if(difficulty==="gentle"){
+   chosen=pool[Math.floor(Math.random()*pool.length)];
+  }else if(difficulty==="clever"){
+   chosen=pool.sort((a,b)=>risk(a)-risk(b))[0];
+  }else{
+   chosen=pool.sort((a,b)=>risk(a)-risk(b))[0];
+   if(Math.random()<0.25)chosen=pool[Math.floor(Math.random()*pool.length)];
+  }
+ }
+ applyMove(chosen,2);
+ thinking=false;
+ render();
+ if(!gameOver&&turn===2){
+  thinking=true;setTimeout(ghostMove,500);
+ }
+}
+function risk(key){
+ let total=0;
+ boxesTouched(key).forEach(([r,c])=>{
+  const n=boxCount(r,c);
+  if(n===2)total+=10;
+  if(n===1)total+=1;
+ });
+ return total+Math.random()*0.2;
+}
+function newGame(){
+ edges={};boxes={};scores=[0,0];turn=1;
+ history=[];thinking=false;gameOver=false;
+ const modes=["gentle","clever","tricky"];
+ difficulty=modes[Math.floor(Math.random()*modes.length)];
+ render();
+ statusText.textContent="New duel! Your turn. 👻";
+}
+document.getElementById("undo").addEventListener("click",()=>{
+ if(!history.length||thinking)return;
+ restore(history.pop());
+});
+document.getElementById("newGame").addEventListener("click",newGame);
+document.getElementById("youColor").addEventListener("input",render);
+document.getElementById("ghostColor").addEventListener("input",render);
+makeBoard();
+newGame();
+</script>
+</body>
+</html>
